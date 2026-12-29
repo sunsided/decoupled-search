@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2](https://github.com/sunsided/decoupled-search/compare/v0.3.1...v0.3.2) - 2026-12-28
+
+### Changed
+
+- Update the rust-toolchain action pin ([#16](https://github.com/sunsided/decoupled-search/pull/16))
+- Point the homepage to planningandsearch.rs
+
 ## [0.3.1](https://github.com/sunsided/decoupled-search/compare/v0.3.0...v0.3.1) - 2026-11-22
 
 ### Changed
