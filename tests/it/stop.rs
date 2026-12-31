@@ -26,6 +26,7 @@ fn run(task: &Task, limit: usize) -> (Outcome, usize) {
 #[test]
 fn stops_at_any_point() {
     let mut early_plans = 0;
+    let mut unsolvable_stopped = 0;
     for seed in 0..40 {
         let task = random_task(seed, RandomTaskParams::default());
         let (full, questions) = run(&task, usize::MAX);
@@ -38,6 +39,9 @@ fn stops_at_any_point() {
             assert!(outcome.stopped, "seed {seed}, limit {limit}");
             assert_eq!(asked, limit + 1, "seed {seed}: asked after the stop");
 
+            // The plan alone does not tell this outcome from the full search's.
+            unsolvable_stopped += usize::from(full.plan.is_none() && outcome.plan.is_none());
+
             if let Some(plan) = outcome.plan {
                 early_plans += 1;
                 assert_eq!(plan.validate(&task), Ok(()), "seed {seed}");
@@ -48,6 +52,7 @@ fn stops_at_any_point() {
     }
 
     assert_ne!(early_plans, 0, "some searches stop with a plan in hand");
+    assert_ne!(unsolvable_stopped, 0, "some unsolvable tasks are stopped");
 }
 
 /// Choosing a factoring gives up wherever the check says yes, and is

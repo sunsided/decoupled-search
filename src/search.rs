@@ -452,6 +452,7 @@ pub struct Outcome {
     pub statistics: Statistics,
     /// Whether the stop check of [`Config::astar_until`] ended the search,
     /// so that the result proves nothing. Always `false` for other searches.
+    /// Check it before taking a missing plan to mean an unsolvable task.
     pub stopped: bool,
 }
 
