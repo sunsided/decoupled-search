@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/sunsided/decoupled-search/compare/v0.3.2...v0.4.0) - 2026-12-31
+
+### Added
+
+- Add a stop check to A* and the choice of a factoring ([#19](https://github.com/sunsided/decoupled-search/pull/19))
+
 ## [0.3.2](https://github.com/sunsided/decoupled-search/compare/v0.3.1...v0.3.2) - 2026-12-28
 
 ### Changed
