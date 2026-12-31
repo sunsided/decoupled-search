@@ -153,7 +153,13 @@ impl Factoring {
     /// ```
     #[must_use]
     pub fn max_leaves(task: &Task) -> Self {
-        Self::from_leaves(task, independent_set::factoring(task).leaves)
+        Self::max_leaves_until(task, &|| false)
+    }
+
+    /// [`Factoring::max_leaves`] over only the sets found before `stop`
+    /// returns `true`.
+    pub(super) fn max_leaves_until(task: &Task, stop: &dyn Fn() -> bool) -> Self {
+        Self::from_leaves(task, independent_set::factoring(task, stop).leaves)
     }
 }
 

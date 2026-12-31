@@ -72,8 +72,18 @@ impl Factoring {
     /// ```
     #[must_use]
     pub fn generalized(task: &Task) -> Self {
+        Self::generalized_until(task, &|| false)
+    }
+
+    /// [`Factoring::generalized`] with only the leaves found before `stop`
+    /// returns `true`.
+    pub(super) fn generalized_until(task: &Task, stop: &dyn Fn() -> bool) -> Self {
         let mut leaves: Vec<Vec<VarId>> = Vec::new();
-        for candidate in candidates(task) {
+        for candidate in candidates(task, stop) {
+            if stop() {
+                break;
+            }
+
             let free = candidate
                 .iter()
                 .all(|v| leaves.iter().all(|leaf| !leaf.contains(v)));
@@ -96,10 +106,14 @@ impl Factoring {
 /// derived variables and leaves above `MAX_LEAF_STATES`. Ordered smallest
 /// first, then by how few other candidates they overlap (the usual greedy
 /// rule for packing many disjoint sets), then by how many operators have
-/// exactly that effect set.
-fn candidates(task: &Task) -> Vec<Vec<VarId>> {
+/// exactly that effect set. None once `stop` returns `true`.
+fn candidates(task: &Task, stop: &dyn Fn() -> bool) -> Vec<Vec<VarId>> {
     let mut counted: Vec<(Vec<VarId>, usize)> = Vec::new();
     for op in &task.operators {
+        if stop() {
+            return Vec::new();
+        }
+
         let mut vars: Vec<VarId> = op.eff.iter().map(|e| e.fact.var).collect();
         vars.sort_unstable();
         vars.dedup();
@@ -124,6 +138,7 @@ fn candidates(task: &Task) -> Vec<Vec<VarId>> {
     };
     let mut keyed: Vec<_> = counted
         .iter()
+        .take_while(|_| !stop())
         .map(|(vars, n)| {
             (
                 vars.len(),

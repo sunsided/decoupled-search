@@ -18,6 +18,7 @@
 //! That ranking is ours.
 
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::cmp::Reverse;
 
 use sas_plus::Task;
@@ -382,11 +383,57 @@ impl Factoring {
     /// ```
     #[must_use]
     pub fn auto(task: &Task) -> Self {
+        Self::best(task, &|| false)
+    }
+
+    /// [`Factoring::auto`] that gives up with `None` once `stop` returns
+    /// `true`: on tasks with very many variables or operators, choosing a
+    /// factoring can take longer than the search.
+    ///
+    /// `stop` is asked between the strategies and throughout the two slowest
+    /// ones, [`Factoring::max_leaves`] and [`Factoring::generalized`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use decoupled_search::Factoring;
+    /// use sas_plus::{State, Task, Variable};
+    ///
+    /// let task = Task {
+    ///     variables: vec![Variable::new("x", 2)],
+    ///     operators: vec![],
+    ///     initial: State(vec![0]),
+    ///     goal: vec![],
+    ///     axioms: vec![],
+    /// };
+    ///
+    /// assert_eq!(Factoring::auto_until(&task, || false), Some(Factoring::auto(&task)));
+    /// assert_eq!(Factoring::auto_until(&task, || true), None);
+    /// ```
+    #[must_use]
+    pub fn auto_until(task: &Task, stop: impl Fn() -> bool) -> Option<Self> {
+        let stopped = Cell::new(false);
+        let best = Self::best(task, &|| {
+            stopped.set(stopped.get() || stop());
+            stopped.get()
+        });
+
+        (!stopped.get()).then_some(best)
+    }
+
+    /// The best-scored factoring (see [`Factoring::auto`]) among those
+    /// computed before `stop` returns `true`.
+    fn best(task: &Task, stop: &dyn Fn() -> bool) -> Self {
         Strategy::ALL
             .iter()
             .rev()
+            .take_while(|_| !stop())
             .filter_map(|&s| {
-                let factoring = Self::with_strategy(task, s);
+                let factoring = match s {
+                    Strategy::Generalized => Self::generalized_until(task, stop),
+                    Strategy::MaxLeaves => Self::max_leaves_until(task, stop),
+                    s => Self::with_strategy(task, s),
+                };
                 factoring.score(task).ok().map(|score| (score, factoring))
             })
             .filter(|(score, _)| score.mobile_leaves >= 2)
