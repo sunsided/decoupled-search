@@ -44,15 +44,20 @@ const MAX_INDEPENDENT_SETS: usize = 16;
 const WORK_BUDGET: usize = 1 << 24;
 
 /// The best factoring over all enumerated maximum independent sets: the
-/// first with the most mobile leaves.
-pub(super) fn factoring(task: &Task) -> Candidate {
+/// first with the most mobile leaves. Only over those found before `stop`
+/// returns `true`.
+pub(super) fn factoring(task: &Task, stop: &dyn Fn() -> bool) -> Candidate {
     let growth = Growth::new(task);
     let eligible = (0..task.num_variables())
         .filter(|&v| !task.variables[v].is_derived() && leaf_states(task, &[v]).is_some())
         .collect();
 
     let mut best: Option<Candidate> = None;
-    for set in maximum_independent_sets(&growth.neighbours, eligible) {
+    for set in maximum_independent_sets(&growth.neighbours, eligible, stop) {
+        if stop() {
+            break;
+        }
+
         let candidate = growth.post_process(set);
         if best.as_ref().is_none_or(|b| candidate.mobile > b.mobile) {
             best = Some(candidate);
@@ -290,13 +295,19 @@ fn only_neighbour_leaf(neighbours: &[VarId], leaf_of: &[Option<usize>]) -> Optio
 /// Branch and bound: branch on a vertex of highest degree, first without
 /// it, then with it; prune branches that cannot reach the best size (or
 /// only tie it once enough sets are found). Within [`WORK_BUDGET`]
-/// neighbour lookups the sets are maximum.
-fn maximum_independent_sets(neighbours: &[Vec<VarId>], candidates: Vec<VarId>) -> Vec<Vec<VarId>> {
+/// neighbour lookups the sets are maximum, unless `stop` returns `true`
+/// first: then they are those found so far.
+fn maximum_independent_sets(
+    neighbours: &[Vec<VarId>],
+    candidates: Vec<VarId>,
+    stop: &dyn Fn() -> bool,
+) -> Vec<Vec<VarId>> {
     let mut enumeration = Enumeration {
         neighbours,
         best: 0,
         sets: Vec::new(),
         work: 0,
+        stop,
     };
     enumeration.branch(&mut Vec::new(), candidates);
     enumeration.sets
@@ -313,6 +324,8 @@ struct Enumeration<'a> {
     sets: Vec<Vec<VarId>>,
     /// Neighbour lookups so far, one per search node at least.
     work: usize,
+    /// Asked at every search node whether to end.
+    stop: &'a dyn Fn() -> bool,
 }
 
 impl Enumeration<'_> {
@@ -343,11 +356,11 @@ impl Enumeration<'_> {
     }
 
     /// Whether a branch that can reach at most `reachable` vertices cannot
-    /// add a set, or the budget is spent.
+    /// add a set, the budget is spent, or the caller wants to stop.
     fn is_hopeless(&self, reachable: usize) -> bool {
         let spent = self.work > WORK_BUDGET && !self.sets.is_empty();
         let full = self.sets.len() >= MAX_INDEPENDENT_SETS && reachable <= self.best;
-        spent || full || reachable < self.best
+        spent || full || reachable < self.best || (self.stop)()
     }
 
     /// The candidate with the most neighbours among `candidates`, the
@@ -439,7 +452,7 @@ mod tests {
             let percent = rng.range(10, 70);
             let neighbours = random_graph(&mut rng, n, percent);
             let expected = brute_force(&neighbours);
-            let mut found = maximum_independent_sets(&neighbours, (0..n).collect());
+            let mut found = maximum_independent_sets(&neighbours, (0..n).collect(), &|| false);
 
             for set in &found {
                 assert!(
@@ -462,9 +475,12 @@ mod tests {
         // candidates, the center alone is the maximum set.
         let neighbours = vec![vec![1, 2, 3], vec![0], vec![0], vec![0]];
         assert_eq!(
-            maximum_independent_sets(&neighbours, vec![0, 1, 2, 3]),
+            maximum_independent_sets(&neighbours, vec![0, 1, 2, 3], &|| false),
             [[1, 2, 3]]
         );
-        assert_eq!(maximum_independent_sets(&neighbours, vec![0]), [[0]]);
+        assert_eq!(
+            maximum_independent_sets(&neighbours, vec![0], &|| false),
+            [[0]]
+        );
     }
 }

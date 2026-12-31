@@ -137,6 +137,7 @@ impl DecoupledTask {
     }
 
     /// All successors of `state` as `(global action index, successor)`.
+    #[cfg(test)]
     pub(crate) fn successors(&self, state: &DecoupledState) -> Vec<(usize, DecoupledState)> {
         (0..self.globals.len())
             .filter_map(|i| self.successor(i, state).map(|s| (i, s)))

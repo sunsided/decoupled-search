@@ -445,10 +445,24 @@ pub struct Statistics {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Outcome {
-    /// The plan; `None` if the task is unsolvable.
+    /// The plan; `None` if the task is unsolvable, or if the search was
+    /// stopped before it found one.
     pub plan: Option<Plan>,
     /// What the search did.
     pub statistics: Statistics,
+    /// Whether the stop check of [`Config::astar_until`] ended the search,
+    /// so that the result proves nothing. Always `false` for other searches.
+    /// Check it before taking a missing plan to mean an unsolvable task.
+    pub stopped: bool,
+}
+
+/// When a search ends without a result. The default is never.
+#[derive(Clone, Copy, Default)]
+struct Cutoff<'a> {
+    /// The most expansions to make, for sample searches; `None` for no limit.
+    expansions: Option<u64>,
+    /// The caller's stop check (see [`Config::astar_until`]).
+    stop: Option<&'a dyn Fn(&Statistics) -> bool>,
 }
 
 /// A generated decoupled state.
@@ -494,8 +508,10 @@ struct Search<'t> {
     best: Option<(Price, usize)>,
     /// Counters.
     statistics: Statistics,
-    /// The most expansions to make; `None` for no limit.
-    limit: Option<u64>,
+    /// When to end early.
+    cutoff: Cutoff<'t>,
+    /// Whether [`Cutoff::stop`] ended the search.
+    stopped: bool,
     /// What a sample search measures.
     probe: Probe,
     /// The stubborn set construction; `None` for full expansion.
@@ -635,6 +651,87 @@ impl Config {
         self.run(task, factoring, (Some(&heuristic), None), Order::Cost)
     }
 
+    /// [`Config::astar`] that ends early once `stop` returns `true`.
+    ///
+    /// `stop` gets the counters so far and is asked before every expansion
+    /// and before every action tried in it, so it should be quick.
+    /// It can hold a deadline or a limit on expansions or memory. The setup
+    /// before the first expansion and a single heuristic evaluation are not
+    /// interrupted. [`Factoring::auto_until`] is the counterpart for choosing
+    /// the factoring.
+    ///
+    /// A stopped search says so in [`Outcome::stopped`]. Its plan, if any,
+    /// is valid but not proven cheapest, and without a plan the task may
+    /// still be solvable.
+    ///
+    /// # Errors
+    ///
+    /// As [`Config::search`], and [`Error::SymbolicUnsupported`] with
+    /// [`Config::symbolic_leaves`] or [`Config::symbolic_center`], which
+    /// cannot be stopped yet.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use decoupled_search::{Config, Factoring, HMax};
+    /// use sas_plus::{Effect, Fact, Operator, State, Task, Variable};
+    ///
+    /// let op = |pre: Vec<Fact>, eff: Fact| Operator {
+    ///     name: "op".into(),
+    ///     pre,
+    ///     eff: vec![Effect::new(eff)],
+    ///     cost: 1,
+    /// };
+    /// let task = Task {
+    ///     variables: vec![Variable::new("truck", 2), Variable::new("pkg", 3)],
+    ///     operators: vec![
+    ///         op(vec![Fact::new(0, 0)], Fact::new(0, 1)),
+    ///         op(vec![Fact::new(0, 0), Fact::new(1, 0)], Fact::new(1, 2)),
+    ///         op(vec![Fact::new(0, 1), Fact::new(1, 2)], Fact::new(1, 1)),
+    ///     ],
+    ///     initial: State(vec![0, 0]),
+    ///     goal: vec![Fact::new(1, 1)],
+    ///     axioms: vec![],
+    /// };
+    ///
+    /// let (config, factoring) = (Config::default(), Factoring::fork(&task));
+    /// let outcome = config.astar_until(&task, &factoring, &HMax::new(&task), |counters| {
+    ///     counters.expanded >= 1000
+    /// })?;
+    /// assert!(!outcome.stopped);
+    /// assert_eq!(outcome.plan.map(|p| p.cost), Some(3));
+    ///
+    /// let outcome = config.astar_until(&task, &factoring, &HMax::new(&task), |_| true)?;
+    /// assert!(outcome.stopped && outcome.plan.is_none());
+    /// # Ok::<(), decoupled_search::Error>(())
+    /// ```
+    pub fn astar_until(
+        &self,
+        task: &Task,
+        factoring: &Factoring,
+        heuristic: &(impl DecoupledHeuristic + ?Sized),
+        stop: impl Fn(&Statistics) -> bool,
+    ) -> Result<Outcome, Error> {
+        if self.symbolic_leaves || self.symbolic_center {
+            return Err(Error::SymbolicUnsupported {
+                option: "a stop check",
+            });
+        }
+
+        let cutoff = Cutoff {
+            stop: Some(&stop),
+            ..Cutoff::default()
+        };
+        self.probe(
+            task,
+            factoring,
+            (Some(&heuristic), None),
+            Order::Cost,
+            cutoff,
+        )
+        .map(|(outcome, _)| outcome)
+    }
+
     /// Decoupled greedy best-first search with this configuration; see
     /// [`gbfs`]. With [`Leaves::Reachability`], states keep no prices.
     ///
@@ -769,12 +866,12 @@ impl Config {
         ),
         order: Order,
     ) -> Result<Outcome, Error> {
-        self.probe(task, factoring, (heuristic, root), order, None)
+        self.probe(task, factoring, (heuristic, root), order, Cutoff::default())
             .map(|(outcome, _)| outcome)
     }
 
-    /// [`Config::run`] that stops after `limit` expansions, if given, and
-    /// also reports what a sample search measures.
+    /// [`Config::run`] that ends early at `cutoff` and also reports what a
+    /// sample search measures. The symbolic searches ignore `cutoff`.
     ///
     /// # Errors
     ///
@@ -788,7 +885,7 @@ impl Config {
             Option<&dyn DecoupledHeuristic>,
         ),
         order: Order,
-        limit: Option<u64>,
+        cutoff: Cutoff<'_>,
     ) -> Result<(Outcome, Probe), Error> {
         if self.symbolic_leaves || self.symbolic_center {
             #[cfg(feature = "symbolic-leaves")]
@@ -836,7 +933,8 @@ impl Config {
             by_center: BTreeMap::new(),
             best: None,
             statistics,
-            limit,
+            cutoff,
+            stopped: false,
             probe: Probe::default(),
             stubborn,
         };
@@ -851,6 +949,7 @@ impl Config {
         let outcome = Outcome {
             plan,
             statistics: search.statistics,
+            stopped: search.stopped,
         };
         Ok((outcome, search.probe))
     }
@@ -886,24 +985,16 @@ pub(crate) fn sample(
     expansions: u64,
 ) -> Result<(Probe, u64), Error> {
     let config = Config::default();
+    let cutoff = Cutoff {
+        expansions: Some(expansions),
+        ..Cutoff::default()
+    };
     let (outcome, probe) = if optimal {
         let h = crate::HMax::new(task);
-        config.probe(
-            task,
-            factoring,
-            (Some(&h), None),
-            Order::Cost,
-            Some(expansions),
-        )?
+        config.probe(task, factoring, (Some(&h), None), Order::Cost, cutoff)?
     } else {
         let h = crate::HFf::new(task);
-        config.probe(
-            task,
-            factoring,
-            (Some(&h), None),
-            Order::Greedy,
-            Some(expansions),
-        )?
+        config.probe(task, factoring, (Some(&h), None), Order::Greedy, cutoff)?
     };
 
     Ok((probe, outcome.statistics.expanded))
@@ -1078,7 +1169,7 @@ pub(crate) fn with_true_cost(task: &Task, mut plan: Plan, reachability_only: boo
 
 impl Search<'_> {
     /// Inserts the initial state and expands nodes until the open list is
-    /// empty or [`Search::is_done`].
+    /// empty, [`Search::is_done`], or the cutoff is reached.
     fn run(&mut self) {
         self.insert(self.task.initial(), 0, None);
 
@@ -1088,32 +1179,47 @@ impl Search<'_> {
             }
 
             if self
-                .limit
+                .cutoff
+                .expansions
                 .is_some_and(|limit| self.statistics.expanded >= limit)
             {
                 self.probe.cut_off = true;
                 break;
             }
 
+            if self.should_stop() {
+                break;
+            }
+
             self.statistics.expanded += 1;
-            let node = &self.nodes[id];
-            let g = node.g;
-            let successors = match self.stubborn.as_mut() {
-                None => self.task.successors(&node.state),
-                Some(stubborn) => {
-                    let (allowed, pruned) = stubborn.allowed(self.task, &node.state);
-                    self.statistics.stubborn_pruned += pruned;
-                    (0..allowed.len())
-                        .filter(|&i| allowed[i])
-                        .filter_map(|i| self.task.successor(i, &node.state).map(|s| (i, s)))
-                        .collect()
+            let task = self.task;
+            let g = self.nodes[id].g;
+            let allowed = self.stubborn.as_mut().map(|stubborn| {
+                let (allowed, pruned) = stubborn.allowed(task, &self.nodes[id].state);
+                self.statistics.stubborn_pruned += pruned;
+                allowed
+            });
+            for (action, global) in task.globals.iter().enumerate() {
+                if allowed.as_ref().is_some_and(|allowed| !allowed[action]) {
+                    continue;
                 }
-            };
-            for (action, state) in successors {
-                let g = g.saturating_add(self.task.globals[action].cost);
-                self.insert(state, g, Some((id, action)));
+
+                if self.should_stop() {
+                    return;
+                }
+
+                if let Some(state) = task.successor(action, &self.nodes[id].state) {
+                    self.insert(state, g.saturating_add(global.cost), Some((id, action)));
+                }
             }
         }
+    }
+
+    /// Asks the caller's stop check, if any, and records a yes.
+    fn should_stop(&mut self) -> bool {
+        self.stopped = self.cutoff.stop.is_some_and(|stop| stop(&self.statistics));
+
+        self.stopped
     }
 
     /// Whether the search can stop before expanding a node with open-list

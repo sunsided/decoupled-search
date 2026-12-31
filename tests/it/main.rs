@@ -13,6 +13,7 @@ mod plan;
 mod props;
 mod random;
 mod star;
+mod stop;
 mod stubborn;
 #[cfg(feature = "symbolic-leaves")]
 mod symbolic;

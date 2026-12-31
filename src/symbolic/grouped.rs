@@ -102,6 +102,7 @@ pub(super) fn search(
     Ok(Outcome {
         plan,
         statistics: search.statistics,
+        stopped: false,
     })
 }
 

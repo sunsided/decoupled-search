@@ -74,6 +74,8 @@ More detail, including how each rule maps to the papers, is in
   removal order that keeps it sound), and `Config::reduced_task` without
   the operators it makes useless, for heuristics.
   Search statistics come with every `Outcome`.
+- `Config::astar_until` takes a stop check (a deadline, a limit on expansions or memory) and reports a stopped
+  search as such. `Factoring::auto_until` does the same for choosing the factoring.
 - Optional partial-order reduction (`Config::stubborn_sets`): the
   decoupled strong stubborn sets of Gnad, Hoffmann and Wehrle (JAIR 2019)
   for general star factorings. The paper proves they keep optimality and
